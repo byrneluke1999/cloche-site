@@ -2,7 +2,7 @@
 // See docs/cloche-admin-plan.md. Nothing here is trusted: the page is public, and the database
 // refuses everyone who is not the admin (listed in `admins` and signed in with MFA), so this file
 // only decides what to ask for. It never holds a secret.
-import { labelSvg, labelUrl } from './sticker.js';
+import { labelSvg, labelUrl, SIZES, printed, perSheet } from './sticker.js';
 
 const IDLE_MS = 30 * 60 * 1000; // sign out after half an hour of nothing
 const QUEUE_KEY = 'cloche-admin-queue';
@@ -32,7 +32,11 @@ const st = {
   make: freshMake(),
   filter: { shop: '', text: '', archived: false },
   banner: null,
+  demo: { size: 'standard', copies: 2, busy: false, progress: '', msg: null },
 };
+
+// The shop that demo stickers belong to, so scans from a demo never count for a real shop.
+const DEMO_SHOP = { name: 'Test Plant Shop', slug: 'test-plant-shop', prefix: 'TPS', area: 'Demo stickers' };
 
 function freshMake() {
   return {
@@ -111,7 +115,28 @@ function stickerItem(tag) {
     code: tag.code,
     common: tag.species_common || care?.species_common || tag.species_scientific,
     shop: printedShop(tag),
+    size: 'standard',
   };
+}
+
+const svgName = (item) => `${item.code}${item.size && item.size !== 'standard' ? `-${item.size}` : ''}.svg`;
+const downloadSvg = (item) => saveFile(svgName(item), labelSvg({ ...item, standalone: true }), 'image/svg+xml');
+const sizeOf = (item) => (SIZES[item.size] ? item.size : 'standard');
+const sameSticker = (a, b) => a.code === b.code && sizeOf(a) === sizeOf(b);
+
+/** Sheets needed to print these items, each size on its own sheets. */
+function sheetCount(items) {
+  return Object.keys(SIZES).reduce((n, size) => n + Math.ceil(items.filter((i) => sizeOf(i) === size).length / perSheet(size)), 0);
+}
+
+/** A select that sets item.size, then calls onChange. */
+function sizePicker(item, onChange) {
+  const select = h('select', { 'aria-label': 'Sticker size', onchange: (e) => { item.size = e.target.value; onChange(); } },
+    ...Object.entries(SIZES).map(([key, s]) => {
+      const [w, ht] = printed(key);
+      return h('option', { value: key, selected: sizeOf(item) === key }, `${s.name}, ${w} x ${ht} mm`);
+    }));
+  return h('label', { class: 'field' }, 'Size', select);
 }
 
 function saveFile(name, text, type) {
@@ -128,7 +153,7 @@ function saveFile(name, text, type) {
 function loadQueue() {
   try {
     const q = JSON.parse(sessionStorage.getItem(QUEUE_KEY) || '[]');
-    return Array.isArray(q) ? q.filter((i) => CODE_RE.test(i?.code)) : [];
+    return Array.isArray(q) ? q.filter((i) => CODE_RE.test(i?.code)).map((i) => ({ ...i, size: sizeOf(i) })) : [];
   } catch {
     return [];
   }
@@ -141,19 +166,23 @@ function saveQueue() {
   }
 }
 function enqueue(item) {
-  st.queue.push({ code: item.code, common: item.common, shop: item.shop });
+  st.queue.push({ code: item.code, common: item.common, shop: item.shop, size: sizeOf(item) });
   saveQueue();
   render();
 }
 
 function printItems(items) {
-  const svgs = items.map((i) => labelSvg(i));
   const sheets = [];
-  for (let i = 0; i < svgs.length; i += 6) sheets.push(h('div', { class: 'sheet' }));
-  // The svg text is built by sticker.js with every name escaped, so it is safe to place as markup.
-  sheets.forEach((sheet, n) => {
-    sheet.innerHTML = svgs.slice(n * 6, n * 6 + 6).join('');
-  });
+  for (const size of Object.keys(SIZES)) {
+    const svgs = items.filter((i) => sizeOf(i) === size).map((i) => labelSvg({ ...i, size }));
+    const per = perSheet(size);
+    for (let i = 0; i < svgs.length; i += per) {
+      const sheet = h('div', { class: `sheet ${size}` });
+      // The svg text is built by sticker.js with every name escaped, so it is safe to place as markup.
+      sheet.innerHTML = svgs.slice(i, i + per).join('');
+      sheets.push(sheet);
+    }
+  }
   printRoot.replaceChildren(...sheets);
   const go = () => window.print();
   if (document.fonts?.ready) document.fonts.ready.then(go, go);
@@ -176,20 +205,23 @@ function modal(title, content, buttons) {
 }
 
 function showSticker(item) {
+  let box = stickerBox(item);
+  const redraw = () => { const next = stickerBox(item); box.replaceWith(next); box = next; };
   modal(
     `Sticker ${item.code}`,
     h(
       'div',
       { class: 'sticker-row' },
-      stickerBox(item),
+      box,
       h(
         'div',
         { class: 'actions' },
+        sizePicker(item, redraw),
         h('p', { class: 'small muted' }, `The QR holds ${labelUrl(item.code)}. Print the sheet at 100% scale, headers and footers off, on matt waterproof vinyl.`)
       )
     ),
     (close) => [
-      btn('Download SVG', () => saveFile(`${item.code}.svg`, labelSvg({ ...item, standalone: true }), 'image/svg+xml')),
+      btn('Download SVG', () => downloadSvg(item)),
       btn('Add to print queue', () => { enqueue(item); close(); }, 'secondary'),
       btn('Print this one', () => printItems([item]), 'secondary'),
       btn('Close', close, 'secondary'),
@@ -543,9 +575,9 @@ function queueBar() {
   if (!st.queue.length) return null;
   const n = st.queue.length;
   return h('div', { class: 'queue', role: 'region', 'aria-label': 'Print queue' },
-    h('strong', {}, `Print queue: ${n} sticker${n === 1 ? '' : 's'} (${Math.ceil(n / 6)} sheet${n > 6 ? 's' : ''})`),
+    h('strong', {}, `Print queue: ${n} sticker${n === 1 ? '' : 's'} (${sheetCount(st.queue)} sheet${sheetCount(st.queue) === 1 ? '' : 's'})`),
     btn('Print sheets', () => printItems(st.queue)),
-    btn('Download SVGs', () => st.queue.forEach((i, k) => setTimeout(() => saveFile(`${i.code}.svg`, labelSvg({ ...i, standalone: true }), 'image/svg+xml'), k * 300)), 'secondary'),
+    btn('Download SVGs', () => st.queue.forEach((i, k) => setTimeout(() => downloadSvg(i), k * 300)), 'secondary'),
     btn('Clear', () => { st.queue = []; saveQueue(); render(); }, 'secondary')
   );
 }
@@ -1137,7 +1169,7 @@ function resultCard(m) {
     return h('section', { class: 'card' }, h('h2', {}, `Label ${tag.code}`),
       h('p', { class: 'notice error' }, `Don’t print this yet: ${problems.join(', ')}. Press the button again; if it persists, check the care and the shop.`));
   }
-  const queued = st.queue.some((q) => q.code === item.code);
+  const queued = st.queue.some((q) => sameSticker(q, item));
   return h('section', { class: 'card' },
     cardHead('✓', `Label ${tag.code} is in the database`),
     h('p', { class: 'notice ok' }, 'Read back the way the app does on a scan. This is what someone will see:'),
@@ -1150,7 +1182,8 @@ function resultCard(m) {
           h('dt', {}, 'Water every'), h('dd', {}, `${seen.watering_interval_days} days`),
           h('dt', {}, 'Lives'), h('dd', {}, seen.typical_environment === 'outdoor' ? 'Outdoors' : 'Indoors'),
           h('dt', {}, 'Bought at'), h('dd', {}, seen.shop_name)),
-        btn('Download SVG', () => saveFile(`${item.code}.svg`, labelSvg({ ...item, standalone: true }), 'image/svg+xml')),
+        sizePicker(item, render),
+        btn('Download SVG', () => downloadSvg(item)),
         btn(queued ? 'In the print queue ✓' : 'Add to print queue', () => enqueue(item), 'secondary', { disabled: queued }),
         btn('Print this one', () => printItems([item]), 'secondary'),
         btn('Make another', () => { const shopId = m.shopId; st.make = freshMake(); st.make.shopId = shopId; render(); }, 'secondary'))))
@@ -1342,8 +1375,108 @@ function reviewView() {
 
 // ------------------------------------------------------------------ shops
 
+// ------------------------------------------------------------------ demo stickers
+
+const demoShop = () => st.shops.find((s) => s.slug === DEMO_SHOP.slug);
+const demoTags = (shop) => st.tags.filter((t) => t.shop_id === shop.id && !t.archived_at);
+const reviewedCare = () => st.care.filter((c) => c.reviewed);
+
+async function setUpDemoShop() {
+  const d = st.demo;
+  d.busy = true;
+  d.msg = null;
+  render();
+  try {
+    await ok(sb.from('shops').insert(DEMO_SHOP).select().single());
+    await refreshAll();
+  } catch (err) {
+    d.msg = { kind: 'error', text: explain(err) };
+  }
+  d.busy = false;
+  render();
+}
+
+/**
+ * Makes a Test Plant Shop label for every species with reviewed care that has none yet, reads
+ * each new code back through claim_tag, then hands every label (times `copies`) to `then`.
+ */
+async function demoStickers(then) {
+  const d = st.demo;
+  const shop = demoShop();
+  if (!shop) return;
+  d.busy = true;
+  d.msg = null;
+  const have = new Set(demoTags(shop).map((t) => t.species_scientific));
+  const missing = reviewedCare().filter((c) => !have.has(c.species_scientific));
+  const failed = [];
+  try {
+    for (const [i, care] of missing.entries()) {
+      d.progress = `Making label ${i + 1} of ${missing.length}: ${care.species_common || care.species_scientific}`;
+      render();
+      try {
+        const created = await ok(sb.rpc('admin_create_tag', { p_shop_id: shop.id, p_species: care.species_scientific, p_common: null, p_display_shop_name: null }));
+        const tag = Array.isArray(created) ? created[0] : created;
+        const rows = await ok(sb.rpc('claim_tag', { p_code: tag.code }));
+        if (rows?.[0]?.species_scientific !== care.species_scientific) failed.push(care.species_common || care.species_scientific);
+      } catch (err) {
+        failed.push(`${care.species_common || care.species_scientific} (${explain(err)})`);
+      }
+    }
+    d.progress = '';
+    await refreshAll();
+    const bad = new Set(failed);
+    const items = demoTags(shop)
+      .map(stickerItem)
+      .filter((i) => !bad.has(i.common))
+      .sort((a, b) => a.common.localeCompare(b.common))
+      .flatMap((i) => Array.from({ length: d.copies }, () => ({ ...i, size: d.size })));
+    if (failed.length) d.msg = { kind: 'error', text: `Left out, check these on the Labels tab: ${failed.join(', ')}.` };
+    then(items);
+  } catch (err) {
+    d.msg = { kind: 'error', text: explain(err) };
+  }
+  d.progress = '';
+  d.busy = false;
+  render();
+}
+
+function demoCard() {
+  const d = st.demo;
+  const shop = demoShop();
+  const head = cardHead(null, DEMO_SHOP.name);
+  if (!shop) {
+    return h('section', { class: 'card' }, head,
+      lede(`A pretend shop for demos. Its stickers scan like real ones, but plants added from them count for ${DEMO_SHOP.name}, never a real shop.`),
+      notice(d.msg?.kind, d.msg?.text),
+      h('div', { class: 'row' }, btn(`Set up ${DEMO_SHOP.name}`, setUpDemoShop, '', { disabled: d.busy })));
+  }
+  const care = reviewedCare();
+  const have = new Set(demoTags(shop).map((t) => t.species_scientific));
+  const toMake = care.filter((c) => !have.has(c.species_scientific)).length;
+  const plants = new Set([...have, ...care.map((c) => c.species_scientific)]).size;
+  const total = plants * d.copies;
+  const sheets = Math.ceil(total / perSheet(d.size));
+  const sizeItem = { size: d.size };
+  return h('section', { class: 'card' }, head,
+    lede(`Stickers for demos: one for every plant with reviewed care, all credited to ${DEMO_SHOP.name} (codes start ${shop.prefix}). Plants added from them never count for a real shop.`),
+    h('div', { class: 'grid2' },
+      sizePicker(sizeItem, () => { d.size = sizeItem.size; render(); }),
+      h('label', { class: 'field' }, 'Copies of each',
+        h('select', { 'aria-label': 'Copies of each', onchange: (e) => { d.copies = Number(e.target.value); render(); } },
+          [1, 2, 3, 4, 6].map((n) => h('option', { value: n, selected: d.copies === n }, String(n)))))),
+    h('p', { class: 'small muted' },
+      `${plants} plant${plants === 1 ? '' : 's'}, ${total} sticker${total === 1 ? '' : 's'} on ${sheets} A4 sheet${sheets === 1 ? '' : 's'}.` +
+      (toMake ? ` ${toMake} label${toMake === 1 ? '' : 's'} will be made first.` : '')),
+    d.progress ? h('p', { class: 'notice', role: 'status' }, d.progress) : null,
+    notice(d.msg?.kind, d.msg?.text),
+    h('div', { class: 'row' },
+      btn('Print demo stickers', () => demoStickers(printItems), '', { disabled: d.busy || !plants }),
+      btn('Add to print queue', () => demoStickers((items) => { st.queue.push(...items); saveQueue(); }), 'secondary', { disabled: d.busy || !plants })));
+}
+
 function shopsView() {
   return h('div', { class: 'card-stack' },
+    demoCard(),
     h('section', { class: 'card' },
       cardHead(null, 'Shops', btn('Add a shop', () => editShop(null), 'small')),
       lede('A shop is credited for the plants added from its labels. You see counts only, never who the people are.')),

@@ -28,8 +28,19 @@ const QR_Y = WINDOW_Y + 3.0;
 const KNOCKOUT_R = 4.4;
 const DISC_R = 3.9;
 
-const HOW = ['Cloche fills in the care', 'for your plant'];
-const NEW_HERE = 'New here? Scan to start.';
+const HOOK = 'Plant parent?';
+const PAYOFF = 'Scan for the handbook.';
+
+// Printed sizes. The drawing is laid out at 52 x 92 mm and printed scaled evenly.
+// standard: 46.8 x 82.8 mm, QR 27 mm. small (for small pots): 41.6 x 73.6 mm, QR 24 mm.
+export const SIZES = {
+  standard: { scale: 0.9, name: 'Standard', perRow: 3 },
+  small: { scale: 0.8, name: 'Small pot', perRow: 4 },
+};
+/** Printed width and height in mm. */
+export const printed = (size = 'standard') => [+(W * SIZES[size].scale).toFixed(1), +(H * SIZES[size].scale).toFixed(1)];
+/** Labels per A4 sheet at that size (three rows). */
+export const perSheet = (size = 'standard') => SIZES[size].perRow * 3;
 
 /** What the QR holds. */
 export const labelUrl = (code) => `https://cloche.one/p/${code}`;
@@ -100,14 +111,15 @@ const MARK =
 
 /**
  * One label as SVG text.
- * @param {{code: string, common: string, shop: string, standalone?: boolean}} label
+ * @param {{code: string, common: string, shop: string, standalone?: boolean, size?: string}} label
  *   `shop` is the name printed in the band. `standalone` adds the XML namespace and the die-cut
- *   contour, for a print shop.
+ *   contour, for a print shop. `size` is a key of SIZES.
  */
-export function labelSvg({ code, common, shop, standalone = false }) {
+export function labelSvg({ code, common, shop, standalone = false, size = 'standard' }) {
+  const [pw, ph] = printed(size);
   const attrs = standalone
-    ? `xmlns="http://www.w3.org/2000/svg" width="${W}mm" height="${H}mm" viewBox="0 0 ${W} ${H}"`
-    : `viewBox="0 0 ${W} ${H}" width="${W}mm" height="${H}mm"`;
+    ? `xmlns="http://www.w3.org/2000/svg" width="${pw}mm" height="${ph}mm" viewBox="0 0 ${W} ${H}"`
+    : `viewBox="0 0 ${W} ${H}" width="${pw}mm" height="${ph}mm"`;
   const face = 'font-family="Sora, Avenir Next, Helvetica, Arial, sans-serif"';
   const body = 'font-family="Figtree, Helvetica Neue, Helvetica, Arial, sans-serif"';
   const mono = 'font-family="JetBrains Mono, Menlo, Courier New, monospace"';
@@ -134,10 +146,9 @@ export function labelSvg({ code, common, shop, standalone = false }) {
   <rect x="${WINDOW_X}" y="${WINDOW_Y}" width="${WINDOW_MM}" height="${WINDOW_H}" rx="2.2" fill="${WINDOW_FILL}"/>
   <text x="${cx}" y="${QR_Y + QR_MM + 2.7 + 1.3}" text-anchor="middle" font-size="1.8" font-weight="500" letter-spacing="0.35" fill="${OLIVE}" ${mono}>${esc(code)}</text>
   ${qrGroup(code)}
-  <text x="${cx}" y="67.9" text-anchor="middle" font-size="3.0" font-weight="700" fill="${ON_GLASS}" ${face}>${esc(HOW[0])}</text>
-  <text x="${cx}" y="71.4" text-anchor="middle" font-size="3.0" font-weight="700" fill="${ON_GLASS}" ${face}>${esc(HOW[1])}</text>
-  <text x="${cx}" y="75.4" text-anchor="middle" font-size="2.8" font-style="italic" fill="${LIGHT_WALNUT}" ${body}>${esc(NEW_HERE)}</text>
-  <path d="M10 78.2 H${W - 10}" stroke="${WALNUT}" stroke-width="0.3"/>
+  <text x="${cx}" y="68.9" text-anchor="middle" font-size="3.5" font-weight="700" fill="${ON_GLASS}" ${face}>${esc(HOOK)}</text>
+  <text x="${cx}" y="73.5" text-anchor="middle" font-size="2.9" font-style="italic" fill="${LIGHT_WALNUT}" ${body}>${esc(PAYOFF)}</text>
+  <path d="M10 76.4 H${W - 10}" stroke="${WALNUT}" stroke-width="0.3"/>
   <text x="${cx}" y="${bottom - 8.0}" text-anchor="middle" font-size="3.2" font-weight="700" fill="${ON_GLASS}" ${face}>${esc(common)}</text>
   <rect x="${d0}" y="${bottom - 5.6}" width="${d1 - d0}" height="5.6" fill="${WALNUT}"/>
   <text x="${cx}" y="${bottom - 1.7}" text-anchor="middle" font-size="3.1" font-weight="600" fill="${LINEN}" ${face}>${esc(shop)}</text>${cut}

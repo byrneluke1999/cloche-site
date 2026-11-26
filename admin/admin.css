@@ -112,7 +112,9 @@ dialog form { display: grid; gap: 14px; }
   body { background: #fff; }
   #app { display: none !important; }
   #print-root { display: block; }
-  .sheet { display: grid; grid-template-columns: repeat(3, 52mm); gap: 6mm 3mm; justify-content: center; align-content: start; width: 190mm; height: 277mm; break-after: page; }
+  .sheet { display: grid; gap: 6mm 3mm; justify-content: center; align-content: start; width: 190mm; height: 277mm; break-after: page; }
+  .sheet.standard { grid-template-columns: repeat(3, 46.8mm); }
+  .sheet.small { grid-template-columns: repeat(4, 41.6mm); }
   .sheet svg { display: block; }
 }
 
